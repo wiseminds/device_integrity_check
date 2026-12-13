@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'device_integrity_platform.dart';
@@ -21,6 +22,19 @@ class MethodChannelDeviceIntegrity extends DeviceIntegrityPlatform {
 
   /// The channel used to talk to the platform.
   static const MethodChannel channel = MethodChannel(channelName);
+
+  /// Developer options do not exist on iOS, so that signal is unsupported
+  /// there.
+  ///
+  /// Web and desktop return the empty set on purpose. On those platforms the
+  /// concepts exist but this plugin has no implementation, so every probe
+  /// answers `null` and the report lists them as unavailable. Calling them
+  /// unsupported would make a device that was never checked look complete.
+  @override
+  Set<IntegritySignal> get unsupportedSignals =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+          ? const {IntegritySignal.developerMode}
+          : const {};
 
   @override
   Future<bool?> isRooted() => _probe(IntegritySignal.rooted);

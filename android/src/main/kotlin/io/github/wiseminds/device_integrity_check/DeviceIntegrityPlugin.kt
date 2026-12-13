@@ -22,6 +22,10 @@ import java.util.concurrent.Executors
  * measured at 1.8 seconds on a cold start. All probes therefore run on a
  * background executor and post their result back to the main thread, which is
  * where [Result] must be answered.
+ *
+ * The executor has one thread per signal, so the three calls `evaluate()`
+ * makes at once really do run in parallel. In 1.0.0 it was single-threaded and
+ * the probes queued behind each other.
  */
 class DeviceIntegrityPlugin : FlutterPlugin, MethodCallHandler {
 
@@ -31,12 +35,15 @@ class DeviceIntegrityPlugin : FlutterPlugin, MethodCallHandler {
          * channel name in `DeviceIntegrityPlugin.swift`.
          */
         const val CHANNEL_NAME = "device_integrity_check"
+
+        /** One per probe: root, emulator, developer mode. */
+        const val WORKER_THREADS = 3
     }
 
     private var channel: MethodChannel? = null
     private var context: Context? = null
 
-    private val worker = Executors.newSingleThreadExecutor { runnable ->
+    private val worker = Executors.newFixedThreadPool(WORKER_THREADS) { runnable ->
         Thread(runnable, "device-integrity-check").apply { isDaemon = true }
     }
     private val mainHandler = Handler(Looper.getMainLooper())

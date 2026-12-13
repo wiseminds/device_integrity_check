@@ -1,6 +1,7 @@
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'method_channel_device_integrity.dart';
+import 'models/integrity_signal.dart';
 
 /// The interface every platform implementation of this plugin must satisfy.
 ///
@@ -31,6 +32,19 @@ abstract class DeviceIntegrityPlatform extends PlatformInterface {
     PlatformInterface.verify(instance, _token);
     _instance = instance;
   }
+
+  /// Signals that have no meaning on the current platform, such as
+  /// [IntegritySignal.developerMode] on iOS.
+  ///
+  /// [DeviceIntegrity.evaluate] does not probe these. It reports them in
+  /// [IntegrityReport.unsupported] instead of [IntegrityReport.unavailable],
+  /// so they do not stop a report from being complete.
+  ///
+  /// Only list a signal here when the *concept* does not exist on the
+  /// platform. A signal this implementation cannot check, but that does mean
+  /// something on the platform, must stay a `null` answer so that it is
+  /// reported as unavailable. Defaults to the empty set.
+  Set<IntegritySignal> get unsupportedSignals => const {};
 
   /// Whether the device shows evidence of root or jailbreak.
   Future<bool?> isRooted();

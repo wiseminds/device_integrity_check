@@ -106,21 +106,33 @@ enum JailbreakDetector {
     /// scheme in `LSApplicationQueriesSchemes`. The previous implementation
     /// relied on this check without documenting that requirement, so it never
     /// fired in any real app. It is kept because it costs nothing when the key
-    /// is absent, and the README now tells consumers how to enable it.
+    /// is absent, and the README tells consumers how to enable it.
+    ///
+    /// `UIApplication` is main-thread only, while probes run on the plugin's
+    /// background queue. Version 1.0.0 skipped the check off the main thread,
+    /// which made it dead code; it now hops to the main queue instead. The
+    /// synchronous hop cannot deadlock: the probe queue is never the main
+    /// queue, and the main queue does not wait on the probe queue.
     private static func canOpenPackageManager() -> Bool {
         #if canImport(UIKit) && !os(macOS)
-        guard Thread.isMainThread else {
-            // `UIApplication` is main-thread only. Probes run off the main
-            // thread, so skip rather than risk an assertion.
-            return false
+        if Thread.isMainThread {
+            return canOpenAnyPackageManagerScheme()
         }
+        return DispatchQueue.main.sync { canOpenAnyPackageManagerScheme() }
+        #else
+        return false
+        #endif
+    }
+
+    #if canImport(UIKit) && !os(macOS)
+    private static func canOpenAnyPackageManagerScheme() -> Bool {
         for scheme in ["cydia://", "sileo://", "zbra://"] {
             if let url = URL(string: scheme),
                UIApplication.shared.canOpenURL(url) {
                 return true
             }
         }
-        #endif
         return false
     }
+    #endif
 }

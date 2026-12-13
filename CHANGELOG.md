@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.1.0
+
+### Behaviour change
+
+- **iOS: `developerMode` moves from `unavailable` to the new `unsupported`
+  set, and `isComplete` is now `true` on a healthy iOS device.** In 1.0.0,
+  iOS always listed developer mode as unavailable, so `isComplete` could never
+  be true there, and code that treated an incomplete report as risky flagged
+  every iPhone. Code that reads `report.unavailable.contains(developerMode)`
+  on iOS should read `report.unsupported` instead.
+
+### Added
+
+- `IntegrityReport.unsupported`: signals with no meaning on the current
+  platform. They are not probed and do not count against `isComplete`.
+- `DeviceIntegrityPlatform.unsupportedSignals`, with a default of the empty
+  set, so existing implementations and test fakes keep compiling.
+
+### Fixed
+
+- **iOS: the URL-scheme jailbreak check never ran.** It required the main
+  thread but always ran on the plugin's background queue, so it returned
+  `false` even when the app declared `LSApplicationQueriesSchemes`. It now
+  hops to the main queue.
+- **Android: RootBeer's installed-app checks were blind on Android 11+.**
+  Neither RootBeer nor this plugin declared `<queries>`, so the root-manager
+  and dangerous-app lookups found nothing in any app targeting API 30 or
+  later. The plugin manifest now lists those packages. This does not require
+  `QUERY_ALL_PACKAGES`.
+- **Android: emulator detection flagged some real devices.** Short fragments
+  (`nox`, `vbox`, `emulator`) were searched across one string joined from
+  seven `Build` fields. Each hint is now matched against its own field, and
+  third-party emulator names only as an exact manufacturer or a product
+  prefix.
+- **Android: Chromebooks are no longer reported as emulators.** `cheets`
+  (ARC++) was in the emulator hardware list.
+- **Android: probes now run in parallel.** The background executor had a
+  single thread, so the three probes `evaluate()` starts together ran one
+  after another. `platformVersion` is also read alongside the probes.
+- **A throwing `onError` handler could escape `evaluate()`** and the
+  single-signal getters. It is now caught and printed in debug builds.
+
+### Changed
+
+- Android `compileSdk` 36. Minimum Flutter raised to 3.19.0, the first
+  release with Dart 3.3, which this package already required.
+- Unit tests for the Android emulator heuristics (`EmulatorDetectorTest`). The
+  CI integration runs now assert that the emulator or simulator they run on is
+  actually detected.
+
 ## 1.0.0
 
 First release under the name `device_integrity_check`. This is a rewrite of

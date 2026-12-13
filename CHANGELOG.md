@@ -49,6 +49,11 @@
 - Unit tests for the Android emulator heuristics (`EmulatorDetectorTest`). The
   CI integration runs now assert that the emulator or simulator they run on is
   actually detected.
+- The example app's iOS and macOS runners use Swift Package Manager only;
+  their CocoaPods setup (`Podfile`, `Podfile.lock`, Pods build settings) is
+  removed. The plugin itself is unchanged here: it still ships both
+  `Package.swift` and a podspec, so apps on either dependency manager can use
+  it.
 
 ## 1.0.0
 

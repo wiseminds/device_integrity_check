@@ -1,4 +1,5 @@
 import 'package:device_integrity_check/device_integrity_check.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,6 +14,7 @@ class _FakePlatform extends DeviceIntegrityPlatform {
     this.developerMode,
     this.version,
     this.throwOn = const {},
+    this.unsupported = const {},
   }) : super();
 
   final bool? rooted;
@@ -22,6 +24,15 @@ class _FakePlatform extends DeviceIntegrityPlatform {
 
   /// Method names that should throw instead of answering.
   final Set<String> throwOn;
+
+  /// Signals reported as having no meaning on this fake platform.
+  final Set<IntegritySignal> unsupported;
+
+  /// Every method this fake was asked, in order.
+  final List<String> calls = [];
+
+  @override
+  Set<IntegritySignal> get unsupportedSignals => unsupported;
 
   @override
   Future<bool?> isRooted() async => _answer('isRooted', rooted);
@@ -38,6 +49,7 @@ class _FakePlatform extends DeviceIntegrityPlatform {
       _answer('getPlatformVersion', version);
 
   T? _answer<T>(String method, T? value) {
+    calls.add(method);
     if (throwOn.contains(method)) {
       throw PlatformException(code: 'probe_failed', message: method);
     }
@@ -110,6 +122,46 @@ void main() {
       );
       expect(a, equals(b));
       expect(a.hashCode, equals(b.hashCode));
+    });
+
+    test('unsupported signals do not count against isComplete', () {
+      final report = IntegrityReport(
+        detected: const {},
+        unavailable: const {},
+        unsupported: {IntegritySignal.developerMode},
+      );
+
+      expect(report.isComplete, isTrue);
+      expect(report.isDeveloperModeEnabled, isFalse);
+      expect(report.unsupported, {IntegritySignal.developerMode});
+      expect(
+        () => report.unsupported.add(IntegritySignal.rooted),
+        throwsUnsupportedError,
+      );
+    });
+
+    test('unsupported defaults to empty', () {
+      expect(
+        IntegrityReport(detected: const {}, unavailable: const {}).unsupported,
+        isEmpty,
+      );
+    });
+
+    test('equality, hashCode and toString include unsupported', () {
+      final withIt = IntegrityReport(
+        detected: const {},
+        unavailable: const {},
+        unsupported: {IntegritySignal.developerMode},
+      );
+      final without = IntegrityReport(
+        detected: const {},
+        unavailable: const {},
+      );
+
+      expect(withIt, isNot(equals(without)));
+      expect(withIt.hashCode, isNot(equals(without.hashCode)));
+      expect(withIt.toString(), contains('unsupported: developerMode'));
+      expect(without.toString(), contains('unsupported: none'));
     });
   });
 
@@ -191,6 +243,59 @@ void main() {
     });
   });
 
+  group('DeviceIntegrity.evaluate with unsupported signals', () {
+    test('unsupported signals are reported and never probed', () async {
+      final platform = _FakePlatform(
+        rooted: false,
+        emulator: false,
+        developerMode: true, // would fire if it were asked
+        version: 'iOS 26',
+        unsupported: {IntegritySignal.developerMode},
+      );
+
+      final report = await DeviceIntegrity(platform: platform).evaluate();
+
+      expect(platform.calls, isNot(contains('isDeveloperModeEnabled')));
+      expect(report.unsupported, {IntegritySignal.developerMode});
+      expect(report.unavailable, isEmpty);
+      expect(report.detected, isEmpty);
+      expect(report.isComplete, isTrue);
+    });
+
+    test('the single-signal getter skips an unsupported signal silently',
+        () async {
+      final errors = <Object>[];
+      final platform = _FakePlatform(
+        developerMode: true,
+        unsupported: {IntegritySignal.developerMode},
+      );
+      final integrity = DeviceIntegrity(
+        platform: platform,
+        onError: (_, error, __) => errors.add(error),
+      );
+
+      expect(await integrity.isDeveloperModeEnabled(), isFalse);
+      expect(platform.calls, isEmpty);
+      expect(errors, isEmpty, reason: 'unsupported is not a failure');
+    });
+
+    test('platformVersion is read alongside the probes', () async {
+      final platform = _FakePlatform(
+        rooted: false,
+        emulator: false,
+        developerMode: false,
+        version: 'Android 16',
+      );
+
+      final report = await DeviceIntegrity(platform: platform).evaluate();
+
+      expect(report.platformVersion, 'Android 16');
+      // Started before the probes are awaited, so it is asked first.
+      expect(platform.calls.first, 'getPlatformVersion');
+      expect(platform.calls, hasLength(4));
+    });
+  });
+
   group('DeviceIntegrity error reporting', () {
     test('every failure reaches onError with its signal', () async {
       final seen = <IntegritySignal?>[];
@@ -229,6 +334,27 @@ void main() {
       expect(captured, isA<PlatformException>());
       expect((captured! as PlatformException).message, 'isRooted');
       expect(trace, isNotNull);
+    });
+
+    test('a throwing onError handler does not escape', () async {
+      final integrity = DeviceIntegrity(
+        platform: _FakePlatform(
+          throwOn: const {
+            'isRooted',
+            'isEmulator',
+            'isDeveloperModeEnabled',
+            'getPlatformVersion',
+          },
+        ),
+        onError: (_, __, ___) => throw StateError('handler bug'),
+      );
+
+      final report = await integrity.evaluate();
+      expect(report.unavailable, hasLength(IntegritySignal.values.length));
+      expect(await integrity.isRooted(), isFalse);
+      expect(await integrity.isEmulator(), isFalse);
+      expect(await integrity.isDeveloperModeEnabled(), isFalse);
+      expect(await integrity.platformVersion(), isNull);
     });
   });
 
@@ -356,6 +482,48 @@ void main() {
       expect(report, equals(IntegrityReport.unavailable()));
       expect(report.isComplete, isFalse);
       expect(report.hasAnySignal, isFalse);
+    });
+
+    test('developer mode is unsupported on iOS only', () {
+      // Desktop stays empty: there the plugin is missing, not the concept,
+      // so its signals must surface as unavailable.
+      final expected = {
+        TargetPlatform.iOS: {IntegritySignal.developerMode},
+        TargetPlatform.android: <IntegritySignal>{},
+        TargetPlatform.macOS: <IntegritySignal>{},
+        TargetPlatform.windows: <IntegritySignal>{},
+        TargetPlatform.linux: <IntegritySignal>{},
+      };
+      try {
+        for (final MapEntry(key: target, value: signals) in expected.entries) {
+          debugDefaultTargetPlatformOverride = target;
+          expect(platform.unsupportedSignals, signals, reason: '$target');
+        }
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    test('an iOS report is complete without probing developer mode', () async {
+      handleWith(
+        (call) async => switch (call.method) {
+          'getPlatformVersion' => 'iOS 26',
+          _ => false,
+        },
+      );
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final report = await DeviceIntegrity(platform: platform).evaluate();
+
+        expect(report.unsupported, {IntegritySignal.developerMode});
+        expect(report.isComplete, isTrue);
+        expect(
+          log.map((c) => c.method),
+          isNot(contains('isDeveloperModeEnabled')),
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 }

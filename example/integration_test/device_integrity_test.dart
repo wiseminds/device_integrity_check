@@ -13,17 +13,26 @@
 // assert that each method actually resolves on the platform under test.
 
 import 'package:device_integrity_check/device_integrity_check.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+
+/// Set by CI, which always runs on an emulator or simulator:
+///
+///   flutter test integration_test --dart-define=EXPECT_EMULATOR=true
+///
+/// Without it the emulator test only checks that the signal was answered, so
+/// the suite still passes on real hardware.
+const _expectEmulator = bool.fromEnvironment('EXPECT_EMULATOR');
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   /// The signals the platform under test is expected to answer.
   ///
-  /// Developer mode is Android-only; iOS deliberately answers null so the
-  /// signal lands in [IntegrityReport.unavailable].
+  /// Developer mode is Android-only; on iOS it is reported in
+  /// [IntegrityReport.unsupported] and never probed.
   const expectedAnswerable = <IntegritySignal>{
     IntegritySignal.rooted,
     IntegritySignal.emulator,
@@ -104,11 +113,34 @@ void main() {
         (_) async {
       final report = await DeviceIntegrity().evaluate();
 
-      // Integration tests run on emulators/simulators in CI and on hardware
-      // locally, so assert only that the signal was answerable at all. The
-      // previous implementation's Build-based heuristics all missed current
-      // AVDs, which this would surface as an unavailable signal.
+      // Always: the signal must have been answered. The 0.x Build-based
+      // heuristics all missed current AVDs.
       expect(report.unavailable, isNot(contains(IntegritySignal.emulator)));
+
+      // In CI we know we are on an emulator or simulator, so the answer
+      // itself can be checked.
+      if (_expectEmulator) {
+        expect(
+          report.isEmulator,
+          isTrue,
+          reason: 'EXPECT_EMULATOR is set but the emulator was not detected',
+        );
+      }
+    });
+
+    testWidgets('a healthy report is complete on this platform', (_) async {
+      final report = await DeviceIntegrity().evaluate();
+
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        expect(report.unsupported, {IntegritySignal.developerMode});
+      } else {
+        expect(report.unsupported, isEmpty);
+      }
+      expect(
+        report.isComplete,
+        isTrue,
+        reason: 'every supported probe should answer: ${report.unavailable}',
+      );
     });
   });
 }

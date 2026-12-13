@@ -1,12 +1,12 @@
 group = 'io.github.wiseminds.device_integrity_check'
-version = '1.0.0'
+version = '1.1.0'
 
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
 android {
     namespace = 'io.github.wiseminds.device_integrity_check'
-    compileSdk = 35
+    compileSdk = 36
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

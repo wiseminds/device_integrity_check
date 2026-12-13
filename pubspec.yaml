@@ -3,7 +3,7 @@ description: >-
   Root, jailbreak, emulator and developer-mode detection for Flutter. Reports
   each signal separately and tells you which checks could not run, so a failed
   probe is never mistaken for a clean device.
-version: 1.0.0
+version: 1.1.0
 
 repository: https://github.com/wiseminds/device_integrity_check
 issue_tracker: https://github.com/wiseminds/device_integrity_check/issues
@@ -16,7 +16,7 @@ topics:
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
-  flutter: ">=3.16.0"
+  flutter: ">=3.19.0"
 
 dependencies:
   flutter:

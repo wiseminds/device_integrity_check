@@ -47,14 +47,16 @@ DeviceCheck framework.
 
 ```yaml
 dependencies:
-  device_integrity_check: ^1.0.0
+  device_integrity_check: ^1.1.0
 ```
 
 ## API
 
 ### `evaluate()`
 
-Probes every signal concurrently and returns an `IntegrityReport`.
+Probes every supported signal concurrently and returns an `IntegrityReport`.
+On both Android and iOS the probes run in parallel on background threads, so
+the call takes about as long as the slowest check.
 
 ```dart
 final report = await DeviceIntegrity().evaluate();
@@ -65,12 +67,13 @@ report.isDeveloperModeEnabled;  // bool
 
 report.detected;      // Set<IntegritySignal> — probed, and fired
 report.unavailable;   // Set<IntegritySignal> — could not be probed
-report.isComplete;    // unavailable.isEmpty
+report.unsupported;   // Set<IntegritySignal> — no meaning on this platform
+report.isComplete;    // unavailable.isEmpty (unsupported is ignored)
 report.hasAnySignal;  // detected.isNotEmpty
 report.platformVersion;
 ```
 
-A signal in neither set was probed and did not fire. That is the distinction the
+A signal in none of the sets was probed and did not fire. That is the distinction the
 booleans alone cannot express:
 
 ```dart
@@ -113,23 +116,39 @@ Without a handler, failures are printed via `debugPrint` in debug builds only.
 
 | Signal | Android | iOS |
 | --- | --- | --- |
-| `rooted` | ✔ RootBeer + `su`/Magisk paths | ✔ path, sandbox and scheme checks |
+| `rooted` | ✔ RootBeer + `su`/Magisk paths + root-app scan | ✔ path, sandbox and scheme checks |
 | `emulator` | ✔ emulator properties, build identifiers, hardware | ✔ compile-time simulator check |
-| `developerMode` | ✔ `Settings.Global` | *unavailable* — no equivalent on iOS |
+| `developerMode` | ✔ `Settings.Global` | *unsupported*: no equivalent on iOS |
 
-`developerMode` on iOS is reported as **unavailable**, not `false`. Earlier
-versions of this package returned a fabricated `false`, which is indistinguishable
-from a real answer.
+`developerMode` on iOS is reported in `unsupported`, not as `false`, and it
+does not make the report incomplete. (In 1.0.0 it was listed as
+`unavailable`, so `isComplete` was never true on iOS.)
 
-Requirements: Android `minSdk 21`, iOS 12.0. On web and desktop the plugin is
-not registered, so `evaluate()` returns a report in which every signal is
-unavailable — it does not throw.
+What the Android checks do and don't flag:
+
+- **Root-app scan.** The plugin's manifest declares the root-manager and
+  hooking-framework packages RootBeer looks for, so the scan works on
+  Android 11+ without `QUERY_ALL_PACKAGES`. Current Magisk can reinstall its
+  manager app under a random package name, so a negative result here means
+  little.
+- **Custom ROMs.** RootBeer treats a build signed with test keys as rooted.
+  Some custom ROMs (and a few low-cost OEM builds) are signed that way without
+  being rooted, so `rooted` can fire on them.
+- **Chromebooks** running Android apps are real hardware and are not reported
+  as emulators.
+
+Requirements: Flutter 3.19, Android `minSdk 21`, iOS 12.0. On web and desktop
+the plugin is not registered, so `evaluate()` returns a report in which every
+signal is **unavailable** (not unsupported: the device was simply never
+checked) — it does not throw.
 
 ### Optional: package-manager URL schemes on iOS
 
 One jailbreak check asks whether `cydia://`, `sileo://` or `zbra://` can be
 opened. Since iOS 9 that returns false unless *your app* declares the schemes,
-so the check is inert by default. To enable it, add to your `Info.plist`:
+so the check is inert by default. (In 1.0.0 it was inert even with the
+schemes declared; that is fixed in 1.1.0.) To enable it, add to your
+`Info.plist`:
 
 ```xml
 <key>LSApplicationQueriesSchemes</key>
@@ -166,12 +185,29 @@ DeviceIntegrityPlatform.instance = FakePlatform();
 ```
 
 Return `null` from a probe to simulate a signal that cannot be checked.
+Override `unsupportedSignals` to simulate a platform where a signal has no
+meaning:
+
+```dart
+@override
+Set<IntegritySignal> get unsupportedSignals => {IntegritySignal.developerMode};
+```
 
 The on-device suite in `example/integration_test` asserts that each method
 actually resolves on the platform under test:
 
 ```bash
 cd example && flutter test integration_test
+
+# on an emulator or simulator, also assert that it is detected as one
+cd example && flutter test integration_test --dart-define=EXPECT_EMULATOR=true
+```
+
+The Android detection heuristics have JVM unit tests:
+
+```bash
+cd example && flutter build apk --config-only   # generates the Gradle wrapper
+cd android && ./gradlew :device_integrity_check:testDebugUnitTest
 ```
 
 That suite exists for a specific reason. A previous version of this package

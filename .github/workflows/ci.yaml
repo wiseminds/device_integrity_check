@@ -32,6 +32,10 @@ jobs:
           channel: stable
       - working-directory: example
         run: flutter build apk --debug
+      # The build above generates the Gradle wrapper, which is not checked in.
+      - name: Native unit tests
+        working-directory: example/android
+        run: ./gradlew :device_integrity_check:testDebugUnitTest
 
   # The bug this suite exists for — a native channel name that disagrees with
   # Dart — is invisible to `flutter test`. It only shows up on a real device.
@@ -56,7 +60,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          script: cd example && flutter test integration_test
+          script: cd example && flutter test integration_test --dart-define=EXPECT_EMULATOR=true
 
   ios:
     runs-on: macos-latest
@@ -73,4 +77,4 @@ jobs:
           UDID=$(xcrun simctl list devices available -j \
             | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for v in d.values() for x in v if 'iPhone' in x['name']][0])")
           xcrun simctl boot "$UDID" || true
-          flutter test integration_test -d "$UDID"
+          flutter test integration_test -d "$UDID" --dart-define=EXPECT_EMULATOR=true

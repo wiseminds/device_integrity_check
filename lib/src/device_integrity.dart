@@ -45,6 +45,9 @@ typedef IntegrityErrorCallback = void Function(
 /// every failure is also reported to [onError] and recorded in
 /// [IntegrityReport.unavailable]. Pass an [onError] handler in production, and
 /// check [IntegrityReport.isComplete] before trusting a clean result.
+///
+/// Nothing here throws, including when the [onError] handler itself throws:
+/// that error is printed in debug builds and otherwise dropped.
 class DeviceIntegrity {
   /// Creates a probe.
   ///
@@ -59,18 +62,30 @@ class DeviceIntegrity {
   final DeviceIntegrityPlatform _platform;
   final IntegrityErrorCallback? _onError;
 
-  /// Probes every signal and returns them together.
+  /// Probes every supported signal and returns them together.
   ///
-  /// Probes run concurrently, so this costs roughly as much as the slowest
-  /// single check rather than the sum of all of them.
+  /// Probes, and the platform version read, run concurrently on both Android
+  /// and iOS, so this costs roughly as much as the slowest single check rather
+  /// than the sum of all of them.
+  ///
+  /// Signals in [DeviceIntegrityPlatform.unsupportedSignals] are not probed;
+  /// they are reported in [IntegrityReport.unsupported].
   Future<IntegrityReport> evaluate() async {
     final detected = <IntegritySignal>{};
     final unavailable = <IntegritySignal>{};
+    final unsupported = _platform.unsupportedSignals;
 
+    final probes = <IntegritySignal, Future<bool?> Function()>{
+      IntegritySignal.rooted: _platform.isRooted,
+      IntegritySignal.emulator: _platform.isEmulator,
+      IntegritySignal.developerMode: _platform.isDeveloperModeEnabled,
+    };
+
+    // Start the version read now so it overlaps with the probes.
+    final version = platformVersion();
     final results = await Future.wait([
-      _probe(IntegritySignal.rooted, _platform.isRooted),
-      _probe(IntegritySignal.emulator, _platform.isEmulator),
-      _probe(IntegritySignal.developerMode, _platform.isDeveloperModeEnabled),
+      for (final MapEntry(key: signal, value: probe) in probes.entries)
+        if (!unsupported.contains(signal)) _probe(signal, probe),
     ]);
 
     for (final (signal, value) in results) {
@@ -87,7 +102,8 @@ class DeviceIntegrity {
     return IntegrityReport(
       detected: detected,
       unavailable: unavailable,
-      platformVersion: await platformVersion(),
+      unsupported: unsupported,
+      platformVersion: await version,
     );
   }
 
@@ -127,10 +143,15 @@ class DeviceIntegrity {
     }
   }
 
+  /// Runs [probe], turning a failure into `null` and reporting it.
+  ///
+  /// Unsupported signals are answered `null` without calling the platform, so
+  /// the single-signal getters behave the same way [evaluate] does.
   Future<(IntegritySignal, bool?)> _probe(
     IntegritySignal signal,
     Future<bool?> Function() probe,
   ) async {
+    if (_platform.unsupportedSignals.contains(signal)) return (signal, null);
     try {
       return (signal, await probe());
     } catch (error, stackTrace) {
@@ -142,16 +163,31 @@ class DeviceIntegrity {
   void _report(IntegritySignal? signal, Object error, StackTrace stackTrace) {
     final handler = _onError;
     if (handler != null) {
-      handler(signal, error, stackTrace);
-      return;
+      try {
+        handler(signal, error, stackTrace);
+        return;
+      } catch (handlerError) {
+        // The caller's handler threw. Letting that escape would break the
+        // "never throws" contract, so fall through to the debug print and
+        // mention both errors.
+        _debugPrint(
+          '${_label(signal)} probe failed: $error; '
+          'the onError handler then threw: $handlerError',
+        );
+        return;
+      }
     }
     // No handler installed. Fail-open means the caller sees `false` either
     // way, so surface it where a developer will at least notice in debug.
+    _debugPrint('${_label(signal)} probe failed: $error');
+  }
+
+  static String _label(IntegritySignal? signal) =>
+      signal?.name ?? 'platformVersion';
+
+  static void _debugPrint(String message) {
     assert(() {
-      debugPrint(
-        'device_integrity_check: ${signal?.name ?? 'platformVersion'} '
-        'probe failed: $error',
-      );
+      debugPrint('device_integrity_check: $message');
       return true;
     }());
   }
